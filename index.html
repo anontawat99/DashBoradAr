@@ -1,0 +1,130 @@
+<!DOCTYPE html><html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#12141f"><title>Giorno Dash</title>
+<style>
+body{margin:0;padding:12px 12px 90px;background:#12141f;color:#fff;font-family:system-ui,sans-serif}
+h1{margin:0;font-size:22px;font-style:italic}h1 b{color:#ff6a1a}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+button{background:linear-gradient(90deg,#ff3b1d,#ff8a00);color:#fff;border:0;border-radius:10px;padding:11px 16px;font-size:15px;margin:3px}
+button.off{background:#222840}
+#st{color:#8791b0;margin:8px 0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.c{background:#1b2030;border:1px solid #2c3350;border-radius:14px;padding:10px 12px}
+.c b{font-size:11px;color:#ff6a1a;letter-spacing:1px}.c span{display:block;font-size:32px;font-weight:800;font-style:italic}
+.c small{font-size:12px;color:#8791b0;margin-left:3px}.wide{grid-column:1/-1}.wide span{font-size:64px}
+.bar{height:8px;background:#0d101a;border-radius:4px;overflow:hidden}.bar u{display:block;height:8px;width:0;background:#ffd000}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);padding:6px 6px calc(6px + env(safe-area-inset-bottom));background:#0d101a}
+.p{display:none}.p.on{display:block}
+.w{overflow-x:auto}table{border-collapse:collapse;font-size:10px;font-weight:700}td{min-width:28px;height:20px;text-align:center;color:#000;border:1px solid #12141f}
+td.h{color:#ff8a00}td.cur{outline:2px solid #fff;outline-offset:-2px}
+.row{display:flex;justify-content:space-between;align-items:center;background:#1b2030;border-radius:12px;padding:8px 12px;margin-bottom:8px}
+</style></head><body>
+<header><h1>Giorno <b>Dash</b></h1><button id="bt">เชื่อมต่อ</button></header>
+<div id="st">ยังไม่เชื่อมต่อบอร์ด</div>
+
+<section id="live" class="p on"><div class="g">
+<div class="c wide"><b>RPM</b><span id="rpm">--</span><div class="bar"><u id="rb"></u></div></div>
+<div class="c"><b>SPEED</b><span><i id="spd">--</i><small>km/h</small></span></div>
+<div class="c"><b>TPS</b><span><i id="tps">--</i><small>%</small></span></div>
+<div class="c"><b>ECT</b><span><i id="ect">--</i><small>°C</small></span></div>
+<div class="c"><b>BATT</b><span><i id="bat">--</i><small>V</small></span></div>
+<div class="c"><b>INJ</b><span><i id="inj">--</i><small>ms</small></span></div>
+<div class="c"><b>O2</b><span><i id="o2">--</i><small>V</small></span></div>
+<div class="c wide"><b>AFR (ประมาณจาก O2)</b><span id="afr">--</span></div>
+</div></section>
+
+<section id="map" class="p">
+<button onclick="getMap(0)">โหลดตาราง AFR</button><button onclick="getMap(1)">โหลดตาราง INJ</button>
+<p id="mt">แกนนอน TPS % / แกนตั้ง RPM</p><div class="w" id="tb"></div></section>
+
+<section id="set" class="p">
+<div class="row">ธีมหน้าจอ<span><button onclick="send('T0')">ARC</button><button onclick="send('T1')">BAR</button></span></div>
+<div class="row">รอบสูงสุด <b id="vr">--</b><span><button onclick="step('R',-500)">−</button><button onclick="step('R',500)">＋</button></span></div>
+<div class="row">ความสว่าง <b id="vb">--</b><span><button onclick="step('B',-1)">−</button><button onclick="step('B',1)">＋</button></span></div>
+<div class="row">ตาราง AFR / INJ<button onclick="if(confirm('ล้างตารางทั้งหมด?'))send('X')">ล้างตาราง</button></div></section>
+
+<nav><button onclick="show('live',this)">ค่าสด</button><button class="off" onclick="show('map',this)">ตาราง</button><button class="off" onclick="show('set',this)">ตั้งค่า</button></nav>
+
+<script>
+const U=n=>`7a1e000${n}-3c5d-4b8a-9f21-6d0c2e4a9b10`;
+const $=i=>document.getElementById(i);
+let dev=null,cmd=null,last=null,map=null,busy=Promise.resolve();
+
+function show(id,btn){
+  document.querySelectorAll('.p').forEach(e=>e.classList.toggle('on',e.id===id));
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('off',b!==btn));
+}
+async function setup(){
+  $('st').textContent='กำลังเชื่อมต่อ...';
+  const s=await (await dev.gatt.connect()).getPrimaryService(U(1));
+  cmd=await s.getCharacteristic(U(3));
+  for(const [n,fn] of [[2,onLive],[4,onMap]]){
+    const c=await s.getCharacteristic(U(n));
+    c.addEventListener('characteristicvaluechanged',e=>fn(e.target.value));
+    await c.startNotifications();
+  }
+  $('st').textContent='เชื่อมต่อบอร์ดแล้ว';$('bt').textContent='ตัดการเชื่อมต่อ';
+  keepAwake();
+}
+$('bt').onclick=async()=>{
+  if(!navigator.bluetooth){$('st').textContent='เบราว์เซอร์นี้ไม่รองรับ Bluetooth (Android ใช้ Chrome, iPhone ใช้ Bluefy)';return;}
+  if(dev&&dev.gatt.connected){dev.gatt.disconnect();return;}
+  try{
+    dev=await navigator.bluetooth.requestDevice({filters:[{services:[U(1)]}]});
+    dev.addEventListener('gattserverdisconnected',()=>{cmd=null;last=null;$('st').textContent='หลุดการเชื่อมต่อ กดเชื่อมต่ออีกครั้ง';$('bt').textContent='เชื่อมต่อ';});
+    await setup();
+  }catch(e){$('st').textContent='เชื่อมต่อไม่สำเร็จ: '+e.message;}
+};
+function onLive(v){
+  const ok=v.getUint8(0)&1;
+  last={rpm:v.getUint16(1,true),max:v.getUint16(14,true),cr:v.getInt8(16),cc:v.getInt8(17),br:v.getUint8(19)};
+  const set=(id,x)=>$(id).textContent=ok?x:'--';
+  set('rpm',last.rpm);set('spd',v.getUint8(3));set('tps',(v.getUint8(4)/2).toFixed(0));
+  set('ect',v.getInt16(5,true));set('bat',(v.getUint16(7,true)/100).toFixed(1));
+  set('inj',(v.getUint16(9,true)/1000).toFixed(2));set('o2',(v.getUint16(11,true)/1000).toFixed(2));
+  set('afr',v.getUint8(13)?(v.getUint8(13)/10).toFixed(1):'--');
+  $('rb').style.width=(ok?Math.min(100,last.rpm/last.max*100):0)+'%';
+  $('rpm').style.color=ok&&last.rpm>=last.max*5/6?'#ff2a2a':'#fff';
+  $('st').textContent=ok?'ECU LIVE':'ต่อบอร์ดแล้ว แต่บอร์ดยังไม่ได้ข้อมูลจาก ECU';
+  $('vr').textContent=last.max;$('vb').textContent=last.br*10+'%';
+}
+// Web Bluetooth ทำได้ทีละคำสั่ง จึงต่อคิวไว้
+function send(t){
+  if(!cmd)return alert('ยังไม่ได้เชื่อมต่อบอร์ด');
+  busy=busy.then(()=>cmd.writeValueWithResponse(new TextEncoder().encode(t))).catch(e=>$('st').textContent=e.message);
+}
+function step(op,d){
+  if(!last)return alert('ยังไม่ได้เชื่อมต่อบอร์ด');
+  if(op==='R'){last.max=Math.max(9000,Math.min(13000,last.max+d));send('R'+last.max);}
+  else{last.br=Math.max(1,Math.min(10,last.br+d));send('B'+last.br);}
+}
+function getMap(m){map={m,v:new Array(625).fill(0),got:0};$('mt').textContent='กำลังโหลด...';send('M'+m);}
+function onMap(v){
+  if(!map||v.getUint8(0)!==map.m)return;
+  const off=v.getUint16(1,true);
+  for(let i=3;i<v.byteLength;i++){map.v[off+i-3]=v.getUint8(i);map.got++;}
+  if(off+v.byteLength-3>=625)drawMap();
+}
+function color(m,x){
+  if(!x)return '#1c2230';
+  const [v,a,b,c]=m?[x/20,1,2,3.5]:[x/10,12,13.5,15.5];
+  return v<a?'#3a9bff':v<b?'#22d04c':v<=c?'#ffd000':'#ff2a2a';
+}
+function drawMap(){
+  let h='<table><tr><td class="h">RPM</td>';
+  for(let t=0;t<25;t++)h+=`<td class="h">${Math.round(t*100/24)}</td>`;
+  for(let r=0;r<25;r++){
+    h+=`</tr><tr><td class="h">${500+r*500}</td>`;
+    for(let t=0;t<25;t++){
+      const x=map.v[t*25+r],cur=last&&t===last.cr&&r===last.cc?' class="cur"':'';
+      h+=`<td${cur} style="background:${color(map.m,x)}">${x?(map.m?(x/20).toFixed(1):(x/10).toFixed(1)):''}</td>`;
+    }
+  }
+  $('tb').innerHTML=h+'</tr></table>';
+  $('mt').textContent=(map.m?'INJ (ms)':'AFR')+' · แกนนอน TPS % / แกนตั้ง RPM'+(map.got<625?' · ข้อมูลมาไม่ครบ กดโหลดใหม่':'');
+}
+let lock=null;
+async function keepAwake(){try{lock=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dev&&dev.gatt.connected)keepAwake();});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
